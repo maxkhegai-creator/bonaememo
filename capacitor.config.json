@@ -1,0 +1,21 @@
+{
+  "appId": "com.bonaememo.app",
+  "appName": "보내메모",
+  "webDir": "www",
+  "backgroundColor": "#fafafb",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#fafafb"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "launchAutoHide": true,
+      "backgroundColor": "#fafafb",
+      "showSpinner": false
+    },
+    "LocalNotifications": {
+      "presentationOptions": ["banner", "sound", "list"]
+    }
+  }
+}
