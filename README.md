@@ -8,3 +8,8 @@
 - `icons/` — 앱 아이콘
 
 GitHub Pages로 배포하면 아이폰 Safari에서 "홈 화면에 추가"로 설치할 수 있어요.
+
+## iOS 앱
+
+Capacitor로 감싼 iOS 앱 프로젝트가 `ios/` 에 있어요. Mac에서 `npm install` → `npm run ios` 로 Xcode를 열 수 있어요.
+빌드·서명·TestFlight 방법은 [docs/ios-app-guide.md](docs/ios-app-guide.md) 를 보세요.

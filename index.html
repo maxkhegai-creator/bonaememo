@@ -875,6 +875,11 @@ const sample = {
   example: true,
   active: 'a',
 };
+// Running inside the iOS app (Capacitor)? Then reminders use real system notifications,
+// and the web-only bits (login placeholder, service worker) are skipped.
+const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+const LN = NATIVE && Capacitor.registerPlugin ? Capacitor.registerPlugin('LocalNotifications') : null;
+let lnTimer = 0;
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)) || sample; } catch { S = sample; }
 // Map colors from the earlier prototype onto the pastel set
@@ -886,7 +891,7 @@ const TO_TAG = ['#fdee00', '#00c46a', '#ff0800', '#8b5cff', '#00b9e8', '#ff91af'
 S.folders.forEach(f => { const i = Math.max(OLD.indexOf(f.c), PASTEL.indexOf(f.c), MUTED.indexOf(f.c)); if (i >= 0) f.c = TO_TAG[i]; });
 S.folders.forEach(f => { if (f.c === '#ffc400') f.c = '#fdee00'; const i = VIVID.indexOf(f.c); if (i >= 0) f.c = COLORS[i]; });
 S.folders.forEach(f => { const i = TAG_OLD.indexOf(f.c); if (i >= 0) f.c = COLORS[i]; });
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch { return false; } };
+const save = () => { let ok = true; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { ok = false; } syncNativeReminders(); return ok; };
 
 const $ = id => document.getElementById(id);
 const chat = $('chat'), input = $('input'), send = $('send');
@@ -1020,6 +1025,8 @@ function checkReminders() {
     S.msgs.push({ id: Date.now() + i, kind: 'alert', ref: m.id, text: m.text || '사진 메모', at: m.at || m.remind, t: Date.now() });
   });
   save();
+  renderChat();
+  if (NATIVE) return; // the iOS app already showed a real system notification
   const m = due[due.length - 1];
   const el = document.createElement('button');
   el.className = 'rem-banner';
@@ -1027,7 +1034,6 @@ function checkReminders() {
   el.addEventListener('click', () => { el.remove(); showTab('chat'); chat.scrollTop = chat.scrollHeight; });
   $('app').appendChild(el);
   setTimeout(() => el.remove(), 8000);
-  renderChat();
 }
 function jumpToMsg(id) {
   showTab('chat');
@@ -1037,6 +1043,43 @@ function jumpToMsg(id) {
   b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 1800);
 }
 setInterval(checkReminders, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
+
+// ---- iOS app: schedule reminders as real system notifications ----
+// iOS keeps at most 64 pending notifications per app, so only the next 60 are scheduled;
+// the rest get scheduled on a later sync as earlier ones fire.
+function syncNativeReminders() {
+  if (!LN) return;
+  clearTimeout(lnTimer);
+  lnTimer = setTimeout(syncNativeNow, 300);
+}
+async function syncNativeNow() {
+  try {
+    const now = Date.now();
+    const want = S.msgs.filter(m => m.remind && !m.fired && m.remind > now).sort((a, b) => a.remind - b.remind).slice(0, 60);
+    if (want.length) {
+      let p = await LN.checkPermissions();
+      if (p.display !== 'granted' && p.display !== 'denied') p = await LN.requestPermissions();
+      if (p.display !== 'granted') return;
+    }
+    const pending = (await LN.getPending()).notifications || [];
+    if (pending.length) await LN.cancel({ notifications: pending.map(n => ({ id: n.id })) });
+    if (!want.length) return;
+    await LN.schedule({ notifications: want.map(m => ({
+      id: m.id % 2147483647, // iOS needs a 32-bit id
+      title: '보내메모',
+      body: m.text || '사진 메모',
+      schedule: { at: new Date(m.remind), allowWhileIdle: true },
+      extra: { ref: m.id },
+    })) });
+  } catch (e) { console.warn('reminder sync failed', e); }
+}
+if (LN) {
+  LN.addListener('localNotificationActionPerformed', () => {
+    checkReminders(); showTab('chat'); chat.scrollTop = chat.scrollHeight;
+  });
+  syncNativeReminders();
+}
 
 // ---- Calendar: jump to the memos of a day ----
 const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -1210,13 +1253,13 @@ function renderProfile() {
     <div><p class="pf-name">${esc(name)}</p>${pf.bio ? `<p class="pf-bio">${esc(pf.bio)}</p>` : `<p class="pf-bio">프로필 편집에서 이름과 소개를 적어보세요.</p>`}</div>
     <div class="pf-h"><h2>사진</h2><span>${photos}장</span></div>
     ${photos ? `<div class="pgrid">${S.msgs.filter(m => m.img).reverse().map(m => `<img src="${m.img}" alt="사진 메모" data-pid="${m.id}">`).join('')}</div>` : `<p class="pf-bio">카메라나 갤러리로 올린 사진이 여기에 모여요.</p>`}
-    <div class="pf-h"><h2>계정</h2></div>
+    ${NATIVE ? '' : `<div class="pf-h"><h2>계정</h2></div>
     <div class="acct">
       <div class="acct-row">로그인<span>${esc(acctLabel())}</span></div>
       <div class="acct-row">구독<b class="plan">무료 플랜</b></div>
       <button class="acct-btn" data-acct="premium" type="button">프리미엄 <small>준비 중</small></button>
       <button class="acct-btn danger" data-acct="logout" type="button">로그아웃</button>
-    </div>`;
+    </div>`}`;
   $('fBody').innerHTML = `<div class="fgrid">${cells}</div>`;
   $('fSub').textContent = `폴더 ${S.folders.length}개 · 누르면 열기`;
 }
@@ -1752,7 +1795,7 @@ $('pfBody').addEventListener('click', e => {
   if (b.dataset.acct === 'premium') toast('구독 기능은 곧 추가될 예정이에요');
   if (b.dataset.acct === 'logout') { delete S.user; save(); showLogin(true); }
 });
-showLogin(!S.user);
+showLogin(!S.user && !NATIVE); // the iOS app has no accounts yet, so it opens straight to the memos
 
 // ---- Memo search ----
 let srFolder = null;
@@ -1852,7 +1895,7 @@ document.addEventListener('click', e => {
 renderChat();
 
 // Offline support: register the service worker when served over https
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if ('serviceWorker' in navigator && location.protocol !== 'file:' && !NATIVE) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
